@@ -864,6 +864,24 @@ W['discord-bar'] = {
     // Start hidden where it may hide, so the widgets around it don't jump when the first answer says you are not in a
     // channel; the page gives its rows away once every widget is in place.
     if (canHide) { box.hidden = true; queueMicrotask(() => { if (!destroyed) reflow(); }); }
+    const renderCallButtons = (s, ctl, force) => {
+      const key = JSON.stringify([s.channelId, s.channelName, !!s.muted, !!s.deafened, !!ctl, busy]);
+      if (!force && key === lastKey) return;
+      lastKey = key;
+      const callBtn = (kind) => {
+        const { on, ic, label } = dcCall(kind, s);
+        const b = h('button', `dcb-btn ${kind}` + (on ? ' on' : '') + (busy === kind ? ' busy' : ''), icon(ic), h('span', 'dcb-l', label));
+        b.setAttribute('aria-label', t(kind === 'mute' ? 'w.discord.mic' : 'w.discord.sound'));
+        b.setAttribute('aria-pressed', String(on));
+        b.title = label;
+        if (ctl && !busy) b.addEventListener('click', () => act(kind)); else b.disabled = true;
+        return b;
+      };
+      const controls = h('div', 'dcb-call-buttons', callBtn('mute'), callBtn('deafen'));
+      controls.setAttribute('role', 'group');
+      controls.setAttribute('aria-label', s.channelName || t('w.discord.mic') + ' / ' + t('w.discord.sound'));
+      box.replaceChildren(controls);
+    };
     const render = (force = false) => {
       const s = data?.snapshot;
       if (!s?.channelId || !data.enabled || !s.connected) {
@@ -881,30 +899,20 @@ W['discord-bar'] = {
       }
       shownIn = true; awaySince = 0;
       hide(false);
+      const ctl = data.control;
+      if (callButtons) { renderCallButtons(s, ctl, force); return; }
       const live = !!share?.active;
       const quiet = { ...s, members: s.members.map(({ speaking, ...m }) => m), notifications: null };
       const key = JSON.stringify([quiet, data.control, data.share, data.shareState, data.chatTab, data.chatUnread, busy, live, share?.name, shareBusy]);
       if (!force && key === lastKey) { for (const m of s.members) rings.get(m.id)?.classList.toggle('speaking', !!m.speaking); return; }
       lastKey = key;
       rings.clear();
-      const ctl = data.control && (!callButtons || o.control === true);
       const btn = (kind) => {
         const { on, ic, label } = dcCall(kind, s);
         const b = labelled(h('button', `dcb-btn ${kind}` + (on ? ' on' : '') + (busy === kind ? ' busy' : ''), icon(ic), h('span', 'dcb-l', label)), label);
-        if (callButtons) {
-          b.setAttribute('aria-label', t(kind === 'mute' ? 'w.discord.mic' : 'w.discord.sound'));
-          b.setAttribute('aria-pressed', String(on));
-        }
         if (ctl && !busy) b.addEventListener('click', () => act(kind)); else b.disabled = true;
         return b;
       };
-      if (callButtons) {
-        const controls = h('div', 'dcb-call-buttons', btn('mute'), btn('deafen'));
-        controls.setAttribute('role', 'group');
-        controls.setAttribute('aria-label', s.channelName || t('w.discord.mic') + ' / ' + t('w.discord.sound'));
-        box.replaceChildren(controls);
-        return;
-      }
       const here = s.channels.find((c) => c.id === s.channelId);
       const av = (m) => dcIco(m.avatar && dcImg('user', m.id, m.avatar), m.name, 'dcb-av');
       const chips = s.members.map((m) => h('span', 'dcb-chip' + (m.speaking ? ' speaking' : ''), av(m), h('span', null, m.name)));
@@ -945,7 +953,6 @@ W['discord-bar'] = {
     };
     // the share state every 4 s while in a call, for the Live badge and the stop button
     const pollShare = () => {
-      if (callButtons) return;
       // shareState: the bar's own Control is enough to see whether you share and to stop it
       if (!(data?.shareState ?? data?.share) || !data.snapshot?.channelId) { share = null; return; }
       if (shareWaiting || shareBusy || !visible() || Date.now() < shareNext) return;
@@ -953,7 +960,7 @@ W['discord-bar'] = {
       loadShare().then(() => render());
     };
     // 'fast' also counts down the grace period before hiding
-    return { update: (kind) => { if (destroyed) return; poll(); pollShare(); if (kind !== 'fast' || awaySince) render(); }, destroy: () => { destroyed = true; } };
+    return { update: (kind) => { if (destroyed) return; poll(); if (!callButtons) pollShare(); if (kind !== 'fast' || awaySince) render(); }, destroy: () => { destroyed = true; } };
   },
 };
 

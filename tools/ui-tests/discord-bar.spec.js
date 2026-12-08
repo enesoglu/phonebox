@@ -162,7 +162,6 @@ test('at the smallest size Mic and Leave fit inside the bar', async ({ page }) =
   }
 });
 
-
 test.describe('large Discord call buttons', () => {
   test.use({ hasTouch: true });
 
@@ -207,9 +206,9 @@ test.describe('large Discord call buttons', () => {
     await box.screenshot({ path: testInfo.outputPath('discord-call-buttons-large.png'), animations: 'disabled' });
   });
 
-  test("do not send voice actions with this widget's Control off", async ({ page }) => {
+  test('follow agent Discord control permission', async ({ page }) => {
     await show(page, [bar('b', 0, 0, 2, 1, { callButtons: true, control: false })], {
-      discord: { allowControl: true },
+      discord: { allowControl: false },
     });
     await page.evaluate(() => {
       const fetch = window.fetch;
@@ -222,7 +221,8 @@ test.describe('large Discord call buttons', () => {
       };
     });
 
-    const buttons = page.locator('.w-discord-bar').getByRole('button');
+    const box = page.locator('.w-discord-bar');
+    const buttons = box.getByRole('button');
     await expect(buttons).toHaveCount(2);
     for (const button of await buttons.all()) {
       await expect(button).toBeDisabled();
@@ -230,6 +230,16 @@ test.describe('large Discord call buttons', () => {
       await expect(button).toHaveAttribute('aria-pressed', 'false');
     }
     expect(await page.evaluate(() => window.voiceActions)).toEqual([]);
+
+    await show(page, [bar('b', 0, 0, 2, 1, { callButtons: true, control: false })], {
+      discord: { allowControl: true },
+    });
+    const mic = box.getByRole('button', { name: 'Mic', exact: true });
+    const sound = box.getByRole('button', { name: 'Sound', exact: true });
+    await expect(mic).toBeEnabled();
+    await expect(sound).toBeEnabled();
+    await mic.tap();
+    await expect(mic).toHaveAttribute('aria-pressed', 'true');
   });
 });
 test('rebuilt outside a channel, the bar stays hidden: the widgets around it do not jump', async ({ page }) => {
