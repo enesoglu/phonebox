@@ -174,6 +174,7 @@ test.describe('large Discord call buttons', () => {
     const bounds = await box.boundingBox();
     for (const button of [mic, sound]) {
       await expect(button).toBeVisible();
+      await expect(button).toBeEnabled();
       await expect(button).toHaveAttribute('aria-pressed', 'false');
       const target = await button.boundingBox();
       expect(target.width).toBeGreaterThanOrEqual(44);
@@ -206,41 +207,33 @@ test.describe('large Discord call buttons', () => {
     await box.screenshot({ path: testInfo.outputPath('discord-call-buttons-large.png'), animations: 'disabled' });
   });
 
-  test('follow agent Discord control permission', async ({ page }) => {
-    await show(page, [bar('b', 0, 0, 2, 1, { callButtons: true, control: false })], {
-      discord: { allowControl: false },
-    });
-    await page.evaluate(() => {
-      const fetch = window.fetch;
-      window.voiceActions = [];
-      window.fetch = (input, init) => {
-        if (init?.method === 'POST' && /\/discord\/(mute|deafen)$/.test(String(input))) {
-          window.voiceActions.push(String(input));
-        }
-        return fetch(input, init);
-      };
-    });
+  for (const allowControl of [false, true]) {
+    test('widget Control off blocks voice actions with global control ' + (allowControl ? 'on' : 'off'), async ({ page }) => {
+      await show(page, [bar('b', 0, 0, 2, 1, { callButtons: true, control: false })], {
+        discord: { allowControl },
+      });
+      await page.evaluate(() => {
+        const fetch = window.fetch;
+        window.voiceActions = [];
+        window.fetch = (input, init) => {
+          if (init?.method === 'POST' && /\/discord\/(mute|deafen)$/.test(String(input))) {
+            window.voiceActions.push(String(input));
+          }
+          return fetch(input, init);
+        };
+      });
 
-    const box = page.locator('.w-discord-bar');
-    const buttons = box.getByRole('button');
-    await expect(buttons).toHaveCount(2);
-    for (const button of await buttons.all()) {
-      await expect(button).toBeDisabled();
-      await button.tap({ force: true });
-      await expect(button).toHaveAttribute('aria-pressed', 'false');
-    }
-    expect(await page.evaluate(() => window.voiceActions)).toEqual([]);
-
-    await show(page, [bar('b', 0, 0, 2, 1, { callButtons: true, control: false })], {
-      discord: { allowControl: true },
+      const box = page.locator('.w-discord-bar');
+      const buttons = box.getByRole('button');
+      await expect(buttons).toHaveCount(2);
+      for (const button of await buttons.all()) {
+        await expect(button).toBeDisabled();
+        await button.tap({ force: true });
+        await expect(button).toHaveAttribute('aria-pressed', 'false');
+      }
+      expect(await page.evaluate(() => window.voiceActions)).toEqual([]);
     });
-    const mic = box.getByRole('button', { name: 'Mic', exact: true });
-    const sound = box.getByRole('button', { name: 'Sound', exact: true });
-    await expect(mic).toBeEnabled();
-    await expect(sound).toBeEnabled();
-    await mic.tap();
-    await expect(mic).toHaveAttribute('aria-pressed', 'true');
-  });
+  }
 });
 test('rebuilt outside a channel, the bar stays hidden: the widgets around it do not jump', async ({ page }) => {
   await show(page, [bar('b', 0, 0, 12, 1), note('below', 0, 1, 12, 5)]);
