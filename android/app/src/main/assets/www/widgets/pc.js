@@ -834,6 +834,7 @@ const dcTake = (page, shown) => {
 W['discord-bar'] = {
   needs: ['tick', 'fast'],
   create(box, { o, page, reflow }) {
+    const callButtons = o.callButtons === true;
     let data = null, lastKey = '', busy = null;
     let share = null, shareBusy = false, shareWaiting = false, shareNext = 0;
     const rings = new Map();
@@ -886,19 +887,30 @@ W['discord-bar'] = {
       if (!force && key === lastKey) { for (const m of s.members) rings.get(m.id)?.classList.toggle('speaking', !!m.speaking); return; }
       lastKey = key;
       rings.clear();
-      const ctl = data.control;
+      const ctl = data.control && (!callButtons || o.control === true);
+      const btn = (kind) => {
+        const { on, ic, label } = dcCall(kind, s);
+        const b = labelled(h('button', `dcb-btn ${kind}` + (on ? ' on' : '') + (busy === kind ? ' busy' : ''), icon(ic), h('span', 'dcb-l', label)), label);
+        if (callButtons) {
+          b.setAttribute('aria-label', t(kind === 'mute' ? 'w.discord.mic' : 'w.discord.sound'));
+          b.setAttribute('aria-pressed', String(on));
+        }
+        if (ctl && !busy) b.addEventListener('click', () => act(kind)); else b.disabled = true;
+        return b;
+      };
+      if (callButtons) {
+        const controls = h('div', 'dcb-call-buttons', btn('mute'), btn('deafen'));
+        controls.setAttribute('role', 'group');
+        controls.setAttribute('aria-label', s.channelName || t('w.discord.mic') + ' / ' + t('w.discord.sound'));
+        box.replaceChildren(controls);
+        return;
+      }
       const here = s.channels.find((c) => c.id === s.channelId);
       const av = (m) => dcIco(m.avatar && dcImg('user', m.id, m.avatar), m.name, 'dcb-av');
       const chips = s.members.map((m) => h('span', 'dcb-chip' + (m.speaking ? ' speaking' : ''), av(m), h('span', null, m.name)));
       const stack = s.members.slice(0, 5).map((m) => { const a = av(m); if (m.speaking) a.classList.add('speaking'); return a; });
       // one ring entry per member: the chip (names shown) or the stacked avatar, whichever the size shows
       s.members.forEach((m, i) => rings.set(m.id, { classList: { toggle: (c, v) => { chips[i].classList.toggle(c, v); stack[i]?.classList.toggle(c, v); } } }));
-      const btn = (kind) => {
-        const { on, ic, label } = dcCall(kind, s);
-        const b = labelled(h('button', `dcb-btn ${kind}` + (on ? ' on' : '') + (busy === kind ? ' busy' : ''), icon(ic), h('span', 'dcb-l', label)), label);
-        if (ctl && !busy) b.addEventListener('click', () => act(kind)); else b.disabled = true;
-        return b;
-      };
       let screen = null;
       if (live) {
         screen = labelled(h('button', 'dcb-btn share live' + (shareBusy ? ' busy' : ''), icon('screen-share-off'), h('span', 'dcb-l', t('w.discord.shareStop'))), t('w.discord.shareStop'));
@@ -933,6 +945,7 @@ W['discord-bar'] = {
     };
     // the share state every 4 s while in a call, for the Live badge and the stop button
     const pollShare = () => {
+      if (callButtons) return;
       // shareState: the bar's own Control is enough to see whether you share and to stop it
       if (!(data?.shareState ?? data?.share) || !data.snapshot?.channelId) { share = null; return; }
       if (shareWaiting || shareBusy || !visible() || Date.now() < shareNext) return;

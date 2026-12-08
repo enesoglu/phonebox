@@ -1598,6 +1598,17 @@ html.beat-4 .obs-pill.on .obs-led { box-shadow: 0 0 34px rgba(239, 68, 68, .9); 
   .dcb-btn.leave { flex-basis: 100%; }
 }
 
+.dcb-call-buttons {
+  height: 100%; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px;
+}
+.dcb-call-buttons .dcb-btn {
+  display: flex; width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 0 4px; overflow: hidden; border-radius: 10px;
+}
+.dcb-call-buttons .ico { width: 26px; height: 26px; width: clamp(22px, 25cqmin, 48px); height: clamp(22px, 25cqmin, 48px); }
+.dcb-call-buttons .dcb-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container (max-height: 52px) { .dcb-call-buttons { padding-block: 0; } }
+@container (min-width: 220px) { .dcb-call-buttons .dcb-l { display: inline; } }
+
 /* Discord quick view (discord-chat): glanceable channel messages and optional Open in Discord */
 .w-discord-chat { padding: 10px 12px; display: flex; flex-direction: column; overflow: hidden; transition: border-color .25s ease, box-shadow .25s ease; }
 .w-discord-chat.dcq-unread { border-color: rgba(88, 101, 242, .68); box-shadow: inset 0 0 0 1px rgba(88, 101, 242, .22); }
