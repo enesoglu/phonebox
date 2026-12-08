@@ -7,8 +7,8 @@ const svg = (size, fill) => `<svg xmlns="http://www.w3.org/2000/svg" width="${si
 // what the agent serves for the key: the upload first, the program's own icon once the upload is removed
 const UPLOAD = svg(256, '#e11d48'), PROGRAM = svg(32, '#2563eb');
 
-async function open(page, shortcut, widget = {}) {
-  const served = { picture: UPLOAD, requests: [] };
+async function open(page, shortcut, widget = {}, picture = UPLOAD) {
+  const served = { picture, requests: [] };
   await page.route((url) => url.pathname.endsWith('/agent/api/shortcuts/icon'), (route) => {
     const q = new URL(route.request().url()).searchParams;
     served.requests.push(q.get('upload'));
@@ -62,3 +62,95 @@ test('a filled Big button whose upload was removed shows the program\'s own icon
   await expect(key).not.toHaveClass(/k-cover/, { timeout: 10_000 });
   await expect.poll(() => naturalWidth(key.locator('.k-icon img')), { timeout: 10_000 }).toBe(32);
 });
+
+test('a cover key whose upload is gone stays on the program icon without re-requesting the upload on later config reads', async ({ page }) => {
+  const served = await open(page, { id: 'prog', label: 'Program', icon: '🖥️', color: '#6b7280', iconRev: 11, iconUpload: true }, { cover: true }, PROGRAM);
+  const key = page.locator('[data-id="icon-test"] .key');
+  await expect.poll(() => naturalWidth(key.locator('.k-icon img'))).toBe(32);
+  await expect(key).not.toHaveClass(/k-cover/);
+  await expect(key.locator('.k-icon')).not.toHaveClass(/k-icon-up/);
+  expect(served.requests).toEqual(['true', null]);
+
+  await page.evaluate(async () => (await import('/panel/main.js')).loadConfig());
+  await page.waitForTimeout(100);
+  expect(served.requests).toEqual(['true', null]);
+});
+
+for (const { cover, lateFailure, fallbackTiming, changeIdleTimeout } of [
+  { cover: false },
+  { cover: true },
+  { cover: false, lateFailure: true },
+  { cover: true, lateFailure: true },
+  { cover: true, fallbackTiming: 'after-config' },
+  { cover: true, fallbackTiming: 'before-config' },
+  { cover: true, changeIdleTimeout: true },
+]) {
+  const picture = cover ? 'cover' : 'icon';
+  const settings = changeIdleTimeout ? 'a changed idle timeout' : 'unchanged settings';
+  const timing = fallbackTiming === 'before-config' ? ' (fallback arrives before reconnect config)'
+    : fallbackTiming ? ' (fallback arrives after reconnect config)' : lateFailure ? ' (image error after reconnect)' : '';
+  test(`an uploaded ${picture} recovers after an offline start with ${settings}${timing}`, async ({ page }) => {
+    const shortcut = { id: 'art', label: 'Artwork', icon: '🎨', color: '#6b7280', iconRev: 11, iconUpload: true };
+    const config = {
+      night: { enabled: false }, rules: [], shortcuts: [shortcut],
+      display: { idleReturnSec: 90 },
+      pages: [{ id: 'icon-test', title: 'Keys', widgets: [{ id: 'b0', type: 'button', x: 0, y: 0, w: 4, h: 6, options: { id: shortcut.id, cover } }] }],
+    };
+    const reconnectConfig = changeIdleTimeout ? { ...config, display: { idleReturnSec: 120 } } : config;
+    let reachable = false;
+    const imageRequests = [];
+    let releaseImage;
+    const heldResponse = new Promise((resolve) => { releaseImage = resolve; });
+    let releaseConfig;
+    const heldConfig = new Promise((resolve) => { releaseConfig = resolve; });
+    await page.route('**/demo.js', (route) => route.fulfill({ contentType: 'text/javascript', body: '' }));
+    await page.addInitScript((cfg) => {
+      localStorage.setItem('cfg', JSON.stringify(cfg));
+      window.Android = { transport: () => 'wifi' };
+    }, config);
+    await page.route('**/agent/api/**', async (route) => {
+      const url = new URL(route.request().url());
+      const { pathname } = url;
+      if (pathname.endsWith('/shortcuts/icon')) {
+        const upload = url.searchParams.get('upload');
+        const holdFallback = fallbackTiming && !reachable && upload === null;
+        const status = reachable || holdFallback ? 200 : 502;
+        imageRequests.push({ upload, status });
+        if (holdFallback || (lateFailure && status === 502)) await heldResponse;
+        return route.fulfill({ status, headers: { 'Cache-Control': 'no-store' }, contentType: 'image/svg+xml', body: status === 200 ? UPLOAD : '' });
+      }
+      if (!reachable) return route.fulfill({ status: 502 });
+      if (pathname.endsWith('/state')) return route.fulfill({ json: { host: 'PC', cfgVersion: '1' } });
+      if (pathname.endsWith('/config')) {
+        if (fallbackTiming === 'before-config') await heldConfig;
+        return route.fulfill({ json: { version: '1', config: reconnectConfig } });
+      }
+      return route.fulfill({ status: 404 });
+    });
+    await page.goto('/panel/', { waitUntil: 'domcontentloaded' });
+    const key = page.locator('[data-id="icon-test"] .key');
+    await expect(page.locator('body')).toHaveClass(/\boffline\b/);
+    await expect(key.locator('.k-icon svg')).toBeVisible();
+    const expectedBeforeReconnect = cover && !lateFailure
+      ? [{ upload: 'true', status: 502 }, { upload: null, status: fallbackTiming ? 200 : 502 }]
+      : [{ upload: cover ? 'true' : null, status: 502 }];
+    await expect.poll(() => imageRequests.length).toBe(expectedBeforeReconnect.length);
+    expect(imageRequests).toEqual(expectedBeforeReconnect);
+
+    const originalKey = await key.elementHandle();
+    reachable = true;
+    await expect(page.locator('body')).not.toHaveClass(/\boffline\b/);
+    if (fallbackTiming === 'before-config') {
+      releaseImage();
+      await expect.poll(() => naturalWidth(key.locator('.k-icon img'))).toBe(256);
+      releaseConfig();
+    }
+    await expect.poll(() => page.evaluate(async () => (await import('/panel/main.js')).cfgVersion)).toBe('1');
+    releaseImage();
+    await expect.poll(() => key.locator(cover ? '.k-bg' : '.k-icon img').evaluateAll(
+      (images) => images[0]?.naturalWidth || 0,
+    )).toBe(256);
+    expect(await originalKey.evaluate((el) => el.isConnected)).toBe(true);
+    expect(imageRequests).toEqual([...expectedBeforeReconnect, { upload: cover ? 'true' : null, status: 200 }]);
+  });
+}
