@@ -1173,11 +1173,22 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
   const current = () => b._shortcutIconAttempt === attempt;
   const canRetry = () => b.isConnected && appliedConfigRequest > request;
   const retry = () => applyShortcutIcon(b, icon, id, rev, cover, upload);
-  const failed = () => {
-    if (!current()) return;
-    // A request started offline may fail after the reconnect's settings read has already succeeded.
-    if (canRetry()) retry();
-    else attempt.retry = retry;
+  const interrupted = () => offlineAtStart || offlineGeneration !== offlineGenerationAtStart;
+  let coverFailedBeforeState = false;
+  const retryAfterInterruption = () => {
+    // A request started offline may finish after the reconnect's settings read has already succeeded.
+    if (interrupted() && canRetry()) {
+      retry();
+      return true;
+    }
+    if (interrupted() || coverFailedBeforeState) {
+      attempt.retry = () => {
+        // Keep a startup fallback eligible until the first state confirms whether there was an outage.
+        if (interrupted()) retry();
+        else if (online === true) attempt.retry = null;
+      };
+    }
+    return false;
   };
   // The WebView keeps decoded pictures by URL (#1346). The revision changes when settings replace or remove the picture.
   const url = `${API}/shortcuts/icon?id=${encodeURIComponent(id)}&v=${encodeURIComponent(String(rev))}`;
@@ -1186,13 +1197,7 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
     img.onload = () => {
       if (!current()) return;
       // The fallback may finish after reconnect made the uploaded cover available again.
-      if (cover && !asCover && canRetry()) {
-        retry();
-        return;
-      }
-      // An offline attempt may get a usable fallback before the reconnect config arrives.
-      const interrupted = offlineAtStart || offlineGeneration !== offlineGenerationAtStart;
-      attempt.retry = cover && !asCover && interrupted ? retry : null;
+      if (cover && !asCover && retryAfterInterruption()) return;
       if (asCover) {
         img.className = 'k-bg';
         img.alt = '';
@@ -1207,7 +1212,8 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
     img.onerror = () => {
       if (!current()) return;
       if (asCover) {
-        if (canRetry()) {
+        coverFailedBeforeState = online === null;
+        if (interrupted() && canRetry()) {
           retry();
           return;
         }
@@ -1215,7 +1221,7 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
         load(false);
         return;
       }
-      failed();
+      retryAfterInterruption();
     };
     img.src = url + (asCover ? '&upload=true' : '');
   };
