@@ -208,30 +208,41 @@ test.describe('large Discord call buttons', () => {
   });
 
   for (const allowControl of [false, true]) {
-    test('widget Control off blocks voice actions with global control ' + (allowControl ? 'on' : 'off'), async ({ page }) => {
-      await show(page, [bar('b', 0, 0, 2, 1, { callButtons: true, control: false })], {
+    test('both layouts follow global control when widget Control is off (global ' + (allowControl ? 'on' : 'off') + ')', async ({ page }) => {
+      await show(page, [
+        bar('full', 0, 0, 12, 2, { control: false }),
+        bar('large', 0, 2, 12, 2, { callButtons: true, control: false }),
+      ], {
         discord: { allowControl },
       });
       await page.evaluate(() => {
         const fetch = window.fetch;
         window.voiceActions = [];
         window.fetch = (input, init) => {
-          if (init?.method === 'POST' && /\/discord\/(mute|deafen)$/.test(String(input))) {
-            window.voiceActions.push(String(input));
-          }
+          const action = String(input).match(/\/discord\/(mute|deafen)$/);
+          if (init?.method === 'POST' && action) window.voiceActions.push(action[1]);
           return fetch(input, init);
         };
       });
 
-      const box = page.locator('.w-discord-bar');
-      const buttons = box.getByRole('button');
-      await expect(buttons).toHaveCount(2);
-      for (const button of await buttons.all()) {
-        await expect(button).toBeDisabled();
-        await button.tap({ force: true });
-        await expect(button).toHaveAttribute('aria-pressed', 'false');
+      const actions = [];
+      const voiceActions = () => page.evaluate(() => window.voiceActions);
+      for (const layout of ['.dcb', '.dcb-call-buttons']) {
+        for (const kind of ['mute', 'deafen']) {
+          const button = page.locator(layout).locator('.dcb-btn.' + kind);
+          await expect(button).toBeVisible();
+          if (allowControl) {
+            await expect(button).toBeEnabled();
+            await button.tap();
+            actions.push(kind);
+            await expect.poll(voiceActions).toEqual(actions);
+          } else {
+            await expect(button).toBeDisabled();
+            await button.tap({ force: true });
+          }
+        }
       }
-      expect(await page.evaluate(() => window.voiceActions)).toEqual([]);
+      expect(await voiceActions()).toEqual(actions);
     });
   }
 });

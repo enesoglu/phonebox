@@ -900,7 +900,7 @@ W['discord-bar'] = {
       shownIn = true; awaySince = 0;
       hide(false);
       const ctl = data.control;
-      if (callButtons) { renderCallButtons(s, o.control === true && ctl, force); return; }
+      if (callButtons) { renderCallButtons(s, ctl, force); return; }
       const live = !!share?.active;
       const quiet = { ...s, members: s.members.map(({ speaking, ...m }) => m), notifications: null };
       const key = JSON.stringify([quiet, data.control, data.share, data.shareState, data.chatTab, data.chatUnread, busy, live, share?.name, shareBusy]);
