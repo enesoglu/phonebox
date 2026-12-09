@@ -42,7 +42,8 @@ for (const size of [{ width: 780, height: 360 }, { width: 750, height: 420 }]) {
       expect(Math.abs(b.w - boxes[0].w)).toBeLessThanOrEqual(1);     // same size / 同樣大小
     }
     // 每個標籤的左右邊都要落在自己那一欄裡 / every label sits inside its own ring column
-    const spill = await page.locator('.q-ring').evaluateAll((cols) => cols.flatMap((col) => {
+    // .q-ring is display: contents (its dial and labels are cells of the card's grid), so .q-meta is the labels' column
+    const spill = await page.locator('.q-meta').evaluateAll((cols) => cols.flatMap((col) => {
       const c = col.getBoundingClientRect();
       return [...col.querySelectorAll('.q-label, .q-left, .q-reset, .q-pace')].map((e) => {
         const r = e.getBoundingClientRect();
@@ -80,3 +81,68 @@ for (const { language, left } of [{ language: 'en', left: /in 2 h/ }, { language
     await context.close();
   });
 }
+
+// Two cards stacked in a narrow widget used to get rings sized for the whole widget's height: they spilled out of their
+// half-height cards and ran over Codex's session details. Each card now sizes its rings to itself, so at any widget size
+// every ring stays inside its card and clear of every line of text, and the rings grow with a larger widget.
+const pair = {
+  providers: [
+    { id: 'claude', name: 'Claude', plan: 'Pro', updatedAt: NOW, limits: [
+      { label: '5-hour session', percent: 6, resetsAt: NOW + 2.6 * 3600_000, windowSec: 18000 },
+      { label: 'Weekly', percent: 43, resetsAt: NOW + 3.2 * 86400_000, windowSec: 604800 }] },
+    { id: 'codex', name: 'Codex', plan: 'Plus', updatedAt: NOW, extra: 'Credits not enabled',
+      codex: { model: 'codex-auto-review', effort: 'low', totalTokens: 20800, totalInput: 14700, totalOutput: 167, totalCached: 6000, totalReasoning: 102, lastInput: 14700, contextWindow: 258400 },
+      limits: [{ label: '5-hour session', percent: 9, resetsAt: NOW + 4.1 * 3600_000, windowSec: 18000 },
+        { label: 'Weekly', percent: 31, resetsAt: NOW + 5.5 * 86400_000, windowSec: 604800 }] },
+  ],
+};
+
+async function ringsAt(page, size) {
+  await page.setViewportSize(size);
+  await page.goto('/panel/style.css');
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('pb-demo-config', JSON.stringify({ night: { enabled: false }, shortcuts: [], display: { idleReturnSec: 0 },
+      pages: [{ id: 'q', title: 'Quotas', widgets: [{ id: 'q1', type: 'quotas', x: 0, y: 0, w: 12, h: 6, options: { rotate: false, pageSize: 0, providers: ['claude', 'codex'] } }] }] }));
+  });
+  await page.goto('/panel/');
+  await expect(page.locator('.w-quotas')).toHaveCount(1);
+  await page.evaluate(async (q) => {
+    const { D, emit } = await import('/panel/main.js');
+    D.quotas = q;
+    emit('quotas');
+  }, pair);
+  await expect(page.locator('.q-dial')).toHaveCount(4);
+  return page.evaluate(() => {
+    const R = (e) => e.getBoundingClientRect();
+    const shown = (e) => e.getClientRects().length > 0 && R(e).height > 0;
+    const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    const problems = [], sizes = [];
+    for (const card of document.querySelectorAll('.q-card')) {
+      const c = R(card);
+      const texts = [...card.querySelectorAll('.q-head, .q-label, .q-left, .q-reset, .q-pace, .q-detail, .q-foot')].filter(shown);
+      for (const svg of card.querySelectorAll('.q-dial svg')) {
+        const d = R(svg);
+        sizes.push(d.width);
+        if (d.left < c.left || d.right > c.right || d.top < c.top || d.bottom > c.bottom) problems.push('ring outside its card');
+        for (const t of texts) if (hit(d, R(t))) problems.push(`ring over ${t.className}`);
+      }
+      for (const t of texts) if (R(t).bottom > c.bottom + 1) problems.push(`${t.className} below its card`);
+    }
+    return { problems, ring: Math.min(...sizes) };
+  });
+}
+
+for (const size of [{ width: 400, height: 340 }, { width: 300, height: 200 }, { width: 250, height: 500 }, { width: 780, height: 360 }, { width: 1200, height: 700 }]) {
+  test(`stacked or side by side, the rings stay inside their cards at ${size.width}x${size.height}`, async ({ page }) => {
+    const { problems, ring } = await ringsAt(page, size);
+    expect(problems).toEqual([]);
+    expect(ring).toBeGreaterThan(30);
+  });
+}
+
+test('the rings grow with the widget', async ({ page }) => {
+  const small = (await ringsAt(page, { width: 780, height: 360 })).ring;
+  const large = (await ringsAt(page, { width: 1200, height: 700 })).ring;
+  expect(large).toBeGreaterThan(small * 1.3);
+});
