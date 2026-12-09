@@ -1174,16 +1174,16 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
   const canRetry = () => b.isConnected && appliedConfigRequest > request;
   const retry = () => applyShortcutIcon(b, icon, id, rev, cover, upload);
   const interrupted = () => offlineAtStart || offlineGeneration !== offlineGenerationAtStart;
-  let coverFailedBeforeState = false;
+  let failedBeforeState = false;
   const retryAfterInterruption = () => {
     // A request started offline may finish after the reconnect's settings read has already succeeded.
     if (interrupted() && canRetry()) {
       retry();
       return true;
     }
-    if (interrupted() || coverFailedBeforeState) {
+    if (interrupted() || failedBeforeState) {
       attempt.retry = () => {
-        // Keep a startup fallback eligible until the first state confirms whether there was an outage.
+        // Keep a failed startup image eligible until the first state confirms whether there was an outage.
         if (interrupted()) retry();
         else if (online === true) attempt.retry = null;
       };
@@ -1211,8 +1211,8 @@ function applyShortcutIcon(b, icon, id, rev, cover, upload) {
     };
     img.onerror = () => {
       if (!current()) return;
+      if (online === null) failedBeforeState = true;
       if (asCover) {
-        coverFailedBeforeState = online === null;
         if (interrupted() && canRetry()) {
           retry();
           return;
