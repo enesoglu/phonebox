@@ -146,3 +146,33 @@ test('the rings grow with the widget', async ({ page }) => {
   const large = (await ringsAt(page, { width: 1200, height: 700 })).ring;
   expect(large).toBeGreaterThan(small * 1.3);
 });
+
+// A short, narrow card (one provider in a 2x2 widget) hides the labels; its stacked rings then take every row, instead of every other one leaving a
+// ring in an empty label row at zero size.
+test('a short, narrow card keeps every stacked ring visible', async ({ page }) => {
+  await page.setViewportSize({ width: 668, height: 439 });
+  await page.goto('/panel/style.css');
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('pb-demo-config', JSON.stringify({ night: { enabled: false }, shortcuts: [], display: { idleReturnSec: 0 },
+      pages: [{ id: 'q', title: 'Quotas', widgets: [{ id: 'q1', type: 'quotas', x: 0, y: 0, w: 2, h: 2, options: { rotate: false, pageSize: 0, providers: ['claude'] } }] }] }));
+  });
+  await page.goto('/panel/');
+  await expect(page.locator('.w-quotas')).toHaveCount(1);
+  await page.evaluate(async (q) => {
+    const { D, emit } = await import('/panel/main.js');
+    D.quotas = { providers: [q.providers[0]] };
+    emit('quotas');
+  }, pair);
+  await expect(page.locator('.q-dial')).toHaveCount(2);
+  const cards = await page.locator('.q-card').evaluateAll((cs) => cs.map((c) => {
+    const r = c.getBoundingClientRect();
+    return { w: r.width, h: r.height, meta: [...c.querySelectorAll('.q-meta')].some((m) => m.getClientRects().length > 0),
+      rings: [...c.querySelectorAll('.q-dial')].map((d) => ({ top: d.getBoundingClientRect().top, svg: d.querySelector('svg').getBoundingClientRect().height })) };
+  }));
+  for (const c of cards) {
+    expect(c.meta, `labels hidden in a ${Math.round(c.w)}x${Math.round(c.h)} card`).toBe(false);
+    expect(c.rings[1].top, 'rings stacked').toBeGreaterThan(c.rings[0].top);
+    for (const r of c.rings) expect(r.svg).toBeGreaterThan(10);
+  }
+});
