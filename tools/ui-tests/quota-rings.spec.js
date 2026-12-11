@@ -176,3 +176,55 @@ test('a short, narrow card keeps every stacked ring visible', async ({ page }) =
     for (const r of c.rings) expect(r.svg).toBeGreaterThan(10);
   }
 });
+
+// The Overview card has no rings, so the ring cards' height steps (details gone at 300 px, footer at 175 px) are not its
+// own: it keeps its details and footer down to a 200 px card, as before the rings were sized per card, and only then
+// drops them, with no line of text below the card at either height.
+const overview = { windowDays: 30, updatedAt: NOW, totalCost: 42.5, currencyCode: 'USD', totalTokens: 1_250_000, providerCount: 2,
+  subscriptions: [{ name: 'Claude', tokens: 900_000, cost: 30 }, { name: 'Codex', tokens: 350_000, cost: 12.5 }],
+  topModels: [{ modelName: 'claude-sonnet', cost: 28 }] };
+
+async function overviewAt(page, size) {
+  await page.setViewportSize(size);
+  await page.goto('/panel/style.css');
+  await page.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem('pb-demo-config', JSON.stringify({ night: { enabled: false }, shortcuts: [], display: { idleReturnSec: 0 },
+      pages: [{ id: 'q', title: 'Quotas', widgets: [{ id: 'q1', type: 'quotas', x: 0, y: 0, w: 12, h: 6, options: { rotate: false, pageSize: 0, showOverview: true, providers: ['claude'] } }] }] }));
+  });
+  await page.goto('/panel/');
+  await expect(page.locator('.w-quotas')).toHaveCount(1);
+  await page.evaluate(async ({ q, ov }) => {
+    const { D, emit } = await import('/panel/main.js');
+    D.quotas = { providers: [q.providers[0]], overview: ov };
+    emit('quotas');
+  }, { q: pair, ov: overview });
+  await expect(page.locator('.q-overview-card')).toHaveCount(1);
+  return page.locator('.q-overview-card').evaluate((card) => {
+    const R = (e) => e.getBoundingClientRect();
+    const shown = (sel) => { const e = card.querySelector(sel); return !!e && e.getClientRects().length > 0 && R(e).height > 0; };
+    const below = [...card.querySelectorAll('.q-head, .q-ov-stat, .q-detail, .q-foot')]
+      .filter((e) => e.getClientRects().length > 0 && R(e).bottom > R(card).bottom + 1).map((e) => e.className);
+    return { h: R(card).height, details: shown('.q-details'), foot: shown('.q-foot'), below };
+  });
+}
+
+// side by side with Claude (213 and 293 px cards), and stacked above it in a narrow widget (235 px)
+for (const size of [{ width: 1000, height: 240 }, { width: 1000, height: 320 }, { width: 400, height: 620 }]) {
+  test(`the Overview card keeps its details and footer at ${size.width}x${size.height}`, async ({ page }) => {
+    const c = await overviewAt(page, size);
+    expect(c.h).toBeGreaterThan(200);
+    expect(c.details, `details in a ${Math.round(c.h)}px card`).toBe(true);
+    expect(c.foot, `footer in a ${Math.round(c.h)}px card`).toBe(true);
+    expect(c.below).toEqual([]);
+  });
+}
+
+test('the Overview card drops its details and footer only below 200px', async ({ page }) => {
+  // a 188 px card
+  const c = await overviewAt(page, { width: 1000, height: 215 });
+  expect(c.h).toBeLessThanOrEqual(200);
+  expect(c.details).toBe(false);
+  expect(c.foot).toBe(false);
+  expect(c.below).toEqual([]);
+});
