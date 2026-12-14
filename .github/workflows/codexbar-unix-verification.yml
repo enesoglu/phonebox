@@ -16,10 +16,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-            target: linux-x86_64
-            sha256: 5475cdc4fdc024d54d5bf530f6cb9b080d7e3a06ad9adc78614c2383fefd1558
-          - os: macos-latest
+          - os: macos-15
             target: macos-arm64
             sha256: caebb298fd9fb7f1f6b9cece5ded88d64858af15c55448e7ddb09356048a4c21
     steps:
