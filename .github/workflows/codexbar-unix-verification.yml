@@ -1,0 +1,51 @@
+name: CodexBar Unix verification
+
+on:
+  push:
+    branches: [codex/win-codexbar-unix-check]
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: CodexBar (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x86_64
+            sha256: 5475cdc4fdc024d54d5bf530f6cb9b080d7e3a06ad9adc78614c2383fefd1558
+          - os: macos-latest
+            target: macos-arm64
+            sha256: caebb298fd9fb7f1f6b9cece5ded88d64858af15c55448e7ddb09356048a4c21
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          dotnet-version: 10.0.x
+      - name: Install checksum-verified official CodexBar CLI
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+          SHA256: ${{ matrix.sha256 }}
+        run: |
+          version=v0.87.0
+          archive="CodexBarCLI-$version-$TARGET.tar.gz"
+          cli_dir="$RUNNER_TEMP/codexbar-cli"
+          mkdir -p "$cli_dir"
+          curl --fail --silent --show-error --location --retry 2 \
+            "https://github.com/steipete/CodexBar/releases/download/$version/$archive" -o "$cli_dir/$archive"
+          cd "$cli_dir"
+          printf '%s  %s\n' "$SHA256" "$archive" | shasum -a 256 -c -
+          tar -xzf "$archive"
+          ./codexbar --version
+          config="$RUNNER_TEMP/phonebox-codexbar.json"
+          CODEXBAR_CONFIG="$config" ./codexbar config enable --provider opencode
+          printf '%s\n' "$cli_dir" >> "$GITHUB_PATH"
+          printf 'EXPECTED_CODEXBAR=%s\nCODEXBAR_CONFIG=%s\n' "$cli_dir/codexbar" "$config" >> "$GITHUB_ENV"
+      - name: Test existing quota and cost formats and real CLI discovery
+        run: dotnet test agent/PhoneBox.Agent.Tests --filter 'FullyQualifiedName~CodexBarTests|FullyQualifiedName~UnixCodexBarSmokeTests' --logger 'console;verbosity=normal' --nologo
